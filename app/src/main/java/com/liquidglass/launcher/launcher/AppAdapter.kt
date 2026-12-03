@@ -23,14 +23,14 @@ class AppAdapter(
 
     private val apps = ArrayList<LauncherApp>()
 
-    private fun dp(value: Int): Int {
-        return (value * iconDensity).toInt()
+    private var density = 1f
+
+    fun setDensity(value: Float) {
+        density = value
     }
 
-    private var iconDensity = 1f
-
-    fun setDensity(density: Float) {
-        iconDensity = density
+    private fun dp(value: Int): Int {
+        return (value * density).toInt()
     }
 
     class AppHolder(
@@ -38,6 +38,10 @@ class AppAdapter(
         val icon: ImageView,
         val label: TextView
     ) : RecyclerView.ViewHolder(container)
+
+    init {
+        setHasStableIds(true)
+    }
 
     override fun onCreateViewHolder(
         parent: ViewGroup,
@@ -73,10 +77,7 @@ class AppAdapter(
 
         container.addView(
             label,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
+            LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(6)
             }
         )
@@ -84,18 +85,16 @@ class AppAdapter(
         return AppHolder(container, icon, label)
     }
 
-    private fun dp(value: Int, parent: ViewGroup? = null): Int {
-        return (value * (parent?.resources?.displayMetrics?.density
-            ?: iconDensity)).toInt()
-    }
-
-    override fun onBindViewHolder(holder: AppHolder, position: Int) {
+    override fun onBindViewHolder(
+        holder: AppHolder,
+        position: Int
+    ) {
 
         val app = apps[position]
 
         holder.label.text = app.label
-
         holder.icon.setImageDrawable(null)
+
         iconLoader.load(app, holder.icon)
 
         holder.container.setOnClickListener {
@@ -107,14 +106,10 @@ class AppAdapter(
         holder.container.scaleY = 1f
     }
 
-    override fun getItemCount() = apps.size
+    override fun getItemCount(): Int = apps.size
 
     override fun getItemId(position: Int): Long {
         return apps[position].key.hashCode().toLong()
-    }
-
-    init {
-        setHasStableIds(true)
     }
 
     fun submitApps(newApps: List<LauncherApp>) {
