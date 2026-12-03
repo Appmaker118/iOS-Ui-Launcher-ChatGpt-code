@@ -1,187 +1,161 @@
 
 package com.liquidglass.launcher.launcher
 
-import android.app.Activity
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
-import android.widget.ImageView
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
-
 import com.liquidglass.launcher.icons.AppIconLoader
 
 class HomeScreen(
-    private val activity: Activity,
-    private val apps: List<LauncherApp>,
+    private val context: Context,
     private val iconLoader: AppIconLoader,
-    private val onLaunch: (LauncherApp) -> Unit,
-    private val onOrderChanged: (List<LauncherApp>) -> Unit
+    private val onAppOrderChanged: (List<LauncherApp>) -> Unit,
+    private val onAppClick: (LauncherApp) -> Unit
 ) {
 
-    private val density =
-        activity.resources.displayMetrics.density
+    private lateinit var adapter: AppAdapter
+    private lateinit var recyclerView: RecyclerView
+    private lateinit var dock: LinearLayout
 
-    private fun dp(value: Int) = (value * density).toInt()
+    private val density = context.resources.displayMetrics.density
 
-    private val backgroundColor = Color.rgb(12, 19, 34)
-
-    val root = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        setBackgroundColor(backgroundColor)
-        setPadding(dp(20), dp(28), dp(20), dp(8))
+    private fun dp(value: Int): Int {
+        return (value * density).toInt()
     }
 
-    private val adapter = AppAdapter(
-        iconLoader,
-        onLaunch,
-        onOrderChanged
-    ).apply {
-        setDensity(density)
-        submitApps(apps)
-    }
-
-    private val dock = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
-        setPadding(dp(8), dp(9), dp(8), dp(9))
-        background = roundedBackground(0x25FFFFFF, 28)
-    }
-
-    init {
-        createHeader()
-        createGrid()
-        createDock()
-    }
-
-    private fun roundedBackground(
-        color: Int,
-        radius: Int
-    ): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), 0x28FFFFFF)
-        }
-    }
-
-    private fun createHeader() {
-
-        val greeting = TextView(activity).apply {
-            text = "Good afternoon"
-            textSize = 29f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
+    fun createView(): View {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(245, 245, 245))
+            setPadding(dp(20), dp(28), dp(20), dp(12))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
         }
 
-        root.addView(
-            greeting,
-            LinearLayout.LayoutParams(-1, -2)
-        )
-
-        val subtitle = TextView(activity).apply {
-            text = "Your apps"
-            textSize = 15f
-            setTextColor(0xFFADB9CE.toInt())
+        val heading = TextView(context).apply {
+            text = "Good day"
+            textSize = 30f
+            setTextColor(Color.rgb(25, 25, 25))
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
 
-        root.addView(
-            subtitle,
-            LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = dp(5)
-            }
-        )
-    }
+        val subtitle = TextView(context).apply {
+            text = "Your apps, beautifully organized."
+            textSize = 14f
+            setTextColor(Color.rgb(110, 110, 110))
+            setPadding(0, dp(5), 0, dp(18))
+        }
 
-    private fun createGrid() {
-
-        val recycler = RecyclerView(activity).apply {
-
-            layoutManager = GridLayoutManager(activity, 4)
-
+        recyclerView = RecyclerView(context).apply {
+            layoutManager = GridLayoutManager(context, 4)
             setHasFixedSize(true)
-            itemViewCacheSize = 12
             setItemViewCacheSize(12)
             setItemAnimator(null)
-
             overScrollMode = View.OVER_SCROLL_NEVER
-
             clipToPadding = false
-
-            setPadding(0, dp(26), 0, dp(20))
-
-            adapter = this@HomeScreen.adapter
         }
 
-        val dragHelper = ItemTouchHelper(
-            AppDragController(adapter)
+        adapter = AppAdapter(
+            iconLoader = iconLoader,
+            onAppClick = onAppClick
         )
 
-        dragHelper.attachToRecyclerView(recycler)
+        adapter.setDensity(density)
+        recyclerView.adapter = adapter
 
-        root.addView(
-            recycler,
-            LinearLayout.LayoutParams(
-                -1,
-                0,
-                1f
-            )
+        val dragCallback = AppDragController { updatedApps ->
+            onAppOrderChanged(updatedApps)
+            updateDock(updatedApps)
+        }
+
+        ItemTouchHelper(dragCallback).attachToRecyclerView(recyclerView)
+
+        val recyclerParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f
         )
+
+        root.addView(heading)
+        root.addView(subtitle)
+        root.addView(recyclerView, recyclerParams)
+
+        dock = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.rgb(225, 225, 225))
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+        }
+
+        val dockParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(76)
+        ).apply {
+            topMargin = dp(12)
+        }
+
+        root.addView(dock, dockParams)
+
+        return root
     }
 
-    private fun createDock() {
+    fun submitApps(apps: List<LauncherApp>) {
+        adapter.submitApps(apps)
+        updateDock(apps)
+    }
 
-        val dockApps = apps.take(4)
+    private fun updateDock(apps: List<LauncherApp>) {
+        if (!::dock.isInitialized) return
 
-        dockApps.forEach { app ->
+        dock.removeAllViews()
 
-            val frame = FrameLayout(activity)
-
-            val icon = ImageView(activity).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(dp(5), dp(5), dp(5), dp(5))
-            }
-
-            frame.addView(
-                icon,
-                FrameLayout.LayoutParams(
-                    dp(52),
-                    dp(52),
-                    Gravity.CENTER
-                )
-            )
-
-            frame.setOnClickListener {
-                onLaunch(app)
-            }
-
-            dock.addView(
-                frame,
-                LinearLayout.LayoutParams(
+        apps.take(4).forEach { app ->
+            val item = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(8), 0, dp(8), 0)
+                layoutParams = LinearLayout.LayoutParams(
                     0,
-                    dp(56),
+                    ViewGroup.LayoutParams.MATCH_PARENT,
                     1f
                 )
-            )
+                setOnClickListener {
+                    onAppClick(app)
+                }
+            }
+
+            val icon = android.widget.ImageView(context).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(42),
+                    dp(42)
+                )
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            }
 
             iconLoader.load(app, icon)
-        }
 
-        root.addView(
-            dock,
-            LinearLayout.LayoutParams(
-                -1,
-                dp(74)
-            ).apply {
-                bottomMargin = dp(5)
+            val label = TextView(context).apply {
+                text = app.label
+                textSize = 10f
+                setTextColor(Color.rgb(45, 45, 45))
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(0, dp(3), 0, 0)
             }
-        )
+
+            item.addView(icon)
+            item.addView(label)
+            dock.addView(item)
+        }
     }
 }
