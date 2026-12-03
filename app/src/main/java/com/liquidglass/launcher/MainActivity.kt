@@ -1,381 +1,536 @@
 
 package com.liquidglass.launcher
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
-import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.util.LruCache
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 
-data class LaunchableApp(
+data class LauncherApp(
     val label: String,
-    val componentName: ComponentName,
+    val component: ComponentName,
     val user: UserHandle,
-    val activityInfo: LauncherActivityInfo
+    val info: android.content.pm.LauncherActivityInfo
 ) {
     val key: String
-        get() = componentName.flattenToString() + "_" + user.hashCode()
+        get() = component.flattenToString() + "_" + user.hashCode()
 }
 
 
-// Cache converted icons to avoid repeatedly decoding them.
-private object AppIconCache {
-    val cache = LruCache<String, ImageBitmap>(96)
-}
+class MainActivity : Activity() {
 
+    private lateinit var launcherApps: LauncherApps
+    private lateinit var recyclerView: RecyclerView
+    private lateinit var adapter: AppAdapter
+    private lateinit var dock: LinearLayout
 
-class MainActivity : ComponentActivity() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val loader = Executors.newFixedThreadPool(2)
+
+    private val iconCache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 8 / 1024).toInt()
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return value.byteCount / 1024
+        }
+    }
+
+    private val backgroundColor = Color.rgb(14, 20, 35)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        enableEdgeToEdge()
+        launcherApps = getSystemService(LauncherApps::class.java)
 
-        setContent {
-            MaterialTheme {
-                LauncherScreen()
-            }
-        }
+        window.statusBarColor = backgroundColor
+        window.navigationBarColor = backgroundColor
+
+        createInterface()
+        loadApps()
     }
-}
 
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).roundToInt()
+    }
 
-// Convert a drawable into an image.
-private fun drawableToBitmap(
-    drawable: android.graphics.drawable.Drawable
-): ImageBitmap {
+    private fun createInterface() {
 
-    val width = drawable.intrinsicWidth.coerceAtLeast(1)
-    val height = drawable.intrinsicHeight.coerceAtLeast(1)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(backgroundColor)
+            setPadding(dp(18), dp(22), dp(18), dp(8))
+        }
 
-    val bitmap = Bitmap.createBitmap(
-        width,
-        height,
-        Bitmap.Config.ARGB_8888
-    )
-
-    val canvas = Canvas(bitmap)
-
-    drawable.setBounds(0, 0, width, height)
-    drawable.draw(canvas)
-
-    return bitmap.asImageBitmap()
-}
-
-
-// Load app information without loading every icon.
-private fun loadInstalledApps(
-    context: Context
-): List<LaunchableApp> {
-
-    val launcherApps =
-        context.getSystemService(LauncherApps::class.java)
-
-    return launcherApps
-        .getActivityList(null, Process.myUserHandle())
-        .map { info ->
-            LaunchableApp(
-                label = info.label.toString(),
-                componentName = info.componentName,
-                user = info.user,
-                activityInfo = info
+        val greeting = TextView(this).apply {
+            text = "Good afternoon"
+            textSize = 29f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create(
+                "sans-serif",
+                Typeface.BOLD
             )
         }
-        .sortedBy { it.label.lowercase() }
-}
 
-
-// Load an individual icon in the background.
-private fun loadAppIcon(
-    app: LaunchableApp
-): ImageBitmap? {
-
-    AppIconCache.cache.get(app.key)?.let {
-        return it
-    }
-
-    return try {
-
-        val bitmap = drawableToBitmap(
-            app.activityInfo.getIcon(0)
+        root.addView(
+            greeting,
+            LinearLayout.LayoutParams(
+                -1,
+                -2
+            )
         )
 
-        AppIconCache.cache.put(app.key, bitmap)
+        val subtitle = TextView(this).apply {
+            text = "Your apps"
+            textSize = 15f
+            setTextColor(0xFFAAB4C8.toInt())
+        }
 
-        bitmap
-
-    } catch (_: Exception) {
-        null
-    }
-}
-
-
-@Composable
-fun AppIcon(
-    app: LaunchableApp,
-    modifier: Modifier = Modifier
-) {
-
-    val context = LocalContext.current
-
-    val icon by produceState<ImageBitmap?>(
-        initialValue = AppIconCache.cache.get(app.key),
-        key1 = app.key
-    ) {
-
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                loadAppIcon(app)
+        root.addView(
+            subtitle,
+            LinearLayout.LayoutParams(
+                -1,
+                -2
+            ).apply {
+                topMargin = dp(5)
             }
-        }
-    }
-
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center
-    ) {
-
-        if (icon != null) {
-
-            Image(
-                bitmap = icon!!,
-                contentDescription = app.label,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit
-            )
-
-        } else {
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
-            )
-        }
-    }
-}
-
-
-@Composable
-fun LauncherScreen() {
-
-    val context = LocalContext.current
-
-    val apps by produceState<List<LaunchableApp>>(
-        initialValue = emptyList()
-    ) {
-
-        value = withContext(Dispatchers.IO) {
-            loadInstalledApps(context)
-        }
-    }
-
-    val launcherApps = remember {
-        context.getSystemService(LauncherApps::class.java)
-    }
-
-    val background = Brush.verticalGradient(
-        colors = listOf(
-            Color(0xFF17233C),
-            Color(0xFF101827),
-            Color(0xFF080D18)
         )
-    )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(background)
-    ) {
+        val search = TextView(this).apply {
+            text = "Search"
+            textSize = 15f
+            setTextColor(0xFFBBC5D5.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            background = roundedBackground(
+                0x22FFFFFF,
+                24
+            )
+        }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 18.dp)
-        ) {
+        root.addView(
+            search,
+            LinearLayout.LayoutParams(
+                -1,
+                dp(52)
+            ).apply {
+                topMargin = dp(22)
+            }
+        )
 
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Text(
-                text = "Good afternoon",
-                color = Color.White,
-                fontSize = 29.sp,
-                fontWeight = FontWeight.Bold
+        recyclerView = RecyclerView(this).apply {
+            layoutManager = GridLayoutManager(
+                this@MainActivity,
+                4
             )
 
-            Spacer(modifier = Modifier.height(5.dp))
+            setHasFixedSize(true)
+            itemViewCacheSize = 16
+            setItemAnimator(null)
+            overScrollMode = View.OVER_SCROLL_NEVER
 
-            Text(
-                text = "Your apps",
-                color = Color.White.copy(alpha = 0.65f),
-                fontSize = 15.sp
+            setPadding(0, dp(18), 0, dp(12))
+            clipToPadding = false
+        }
+
+        adapter = AppAdapter(
+            context = this,
+            iconCache = iconCache,
+            loader = loader,
+            mainHandler = mainHandler,
+            onAppClick = { app ->
+                launchApp(app)
+            }
+        )
+
+        recyclerView.adapter = adapter
+
+        root.addView(
+            recyclerView,
+            LinearLayout.LayoutParams(
+                -1,
+                0,
+                1f
             )
+        )
 
-            Spacer(modifier = Modifier.height(24.dp))
+        dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(9), dp(8), dp(9))
+            background = roundedBackground(
+                0x22FFFFFF,
+                30
+            )
+        }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .border(
-                        1.dp,
-                        Color.White.copy(alpha = 0.16f),
-                        RoundedCornerShape(24.dp)
+        root.addView(
+            dock,
+            LinearLayout.LayoutParams(
+                -1,
+                dp(78)
+            ).apply {
+                bottomMargin = dp(4)
+            }
+        )
+
+        setContentView(root)
+    }
+
+    private fun roundedBackground(
+        color: Int,
+        radius: Int
+    ): android.graphics.drawable.Drawable {
+
+        return android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            setStroke(
+                dp(1),
+                0x25FFFFFF
+            )
+        }
+    }
+
+    private fun loadApps() {
+
+        loader.execute {
+
+            val apps = try {
+
+                launcherApps
+                    .getActivityList(
+                        null,
+                        Process.myUserHandle()
                     )
-                    .padding(16.dp)
-            ) {
+                    .map { info ->
 
-                Text(
-                    text = "Search",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 15.sp
+                        LauncherApp(
+                            label = info.label.toString(),
+                            component = info.componentName,
+                            user = info.user,
+                            info = info
+                        )
+                    }
+                    .sortedBy {
+                        it.label.lowercase()
+                    }
+
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            mainHandler.post {
+
+                adapter.submitList(apps)
+                updateDock(apps)
+            }
+        }
+    }
+
+    private fun launchApp(app: LauncherApp) {
+
+        try {
+            launcherApps.startMainActivity(
+                app.component,
+                app.user,
+                null,
+                null
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateDock(apps: List<LauncherApp>) {
+
+        dock.removeAllViews()
+
+        apps.take(4).forEach { app ->
+
+            val frame = FrameLayout(this)
+
+            val icon = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(5), dp(5), dp(5), dp(5))
+            }
+
+            frame.addView(
+                icon,
+                FrameLayout.LayoutParams(
+                    dp(54),
+                    dp(54),
+                    Gravity.CENTER
                 )
+            )
+
+            frame.setOnClickListener {
+                launchApp(app)
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            dock.addView(
+                frame,
+                LinearLayout.LayoutParams(
+                    0,
+                    dp(58),
+                    1f
+                )
+            )
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp)
-            ) {
-
-                items(
-                    items = apps,
-                    key = { it.key },
-                    contentType = { "app" }
-                ) { app ->
-
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-
-                                try {
-                                    launcherApps.startMainActivity(
-                                        app.componentName,
-                                        app.user,
-                                        null,
-                                        null
-                                    )
-                                } catch (_: Exception) {
-                                }
-                            }
-                    ) {
-
-                        AppIcon(
-                            app = app,
-                            modifier = Modifier.size(53.dp)
-                        )
-
-                        Spacer(modifier = Modifier.height(7.dp))
-
-                        Text(
-                            text = app.label,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
+            loadIcon(app) { bitmap ->
+                icon.setImageBitmap(bitmap)
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Color.White.copy(alpha = 0.13f))
-                    .border(
-                        1.dp,
-                        Color.White.copy(alpha = 0.20f),
-                        RoundedCornerShape(30.dp)
-                    )
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
-
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-
-                apps.take(4).forEach { app ->
-
-                    Box(
-                        modifier = Modifier
-                            .size(55.dp)
-                            .clip(CircleShape)
-                            .clickable {
-
-                                try {
-                                    launcherApps.startMainActivity(
-                                        app.componentName,
-                                        app.user,
-                                        null,
-                                        null
-                                    )
-                                } catch (_: Exception) {
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-
-                        AppIcon(
-                            app = app,
-                            modifier = Modifier.size(43.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
         }
+    }
+
+    private fun loadIcon(
+        app: LauncherApp,
+        callback: (Bitmap?) -> Unit
+    ) {
+
+        val cached = iconCache.get(app.key)
+
+        if (cached != null) {
+            callback(cached)
+            return
+        }
+
+        loader.execute {
+
+            val bitmap = try {
+
+                val drawable = app.info.getIcon(0)
+
+                val size = dp(96)
+
+                val output = Bitmap.createBitmap(
+                    size,
+                    size,
+                    Bitmap.Config.ARGB_8888
+                )
+
+                val canvas = Canvas(output)
+
+                drawable.setBounds(
+                    0,
+                    0,
+                    size,
+                    size
+                )
+
+                drawable.draw(canvas)
+
+                output
+
+            } catch (_: Exception) {
+                null
+            }
+
+            if (bitmap != null) {
+                synchronized(iconCache) {
+                    iconCache.put(app.key, bitmap)
+                }
+            }
+
+            mainHandler.post {
+                callback(bitmap)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        loader.shutdownNow()
+        super.onDestroy()
+    }
+}
+
+
+class AppAdapter(
+    private val context: Context,
+    private val iconCache: LruCache<String, Bitmap>,
+    private val loader: java.util.concurrent.ExecutorService,
+    private val mainHandler: Handler,
+    private val onAppClick: (LauncherApp) -> Unit
+) : RecyclerView.Adapter<AppAdapter.AppViewHolder>() {
+
+    private val apps = ArrayList<LauncherApp>()
+
+    private fun dp(value: Int): Int {
+        return (value * context.resources.displayMetrics.density)
+            .roundToInt()
+    }
+
+    class AppViewHolder(
+        val container: LinearLayout,
+        val icon: ImageView,
+        val label: TextView
+    ) : RecyclerView.ViewHolder(container)
+
+    override fun onCreateViewHolder(
+        parent: ViewGroup,
+        viewType: Int
+    ): AppViewHolder {
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(
+                dp(2),
+                dp(3),
+                dp(2),
+                dp(3)
+            )
+        }
+
+        val icon = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+
+        container.addView(
+            icon,
+            LinearLayout.LayoutParams(
+                dp(53),
+                dp(53)
+            )
+        )
+
+        val label = TextView(context).apply {
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+
+        container.addView(
+            label,
+            LinearLayout.LayoutParams(
+                -1,
+                -2
+            ).apply {
+                topMargin = dp(7)
+            }
+        )
+
+        return AppViewHolder(
+            container,
+            icon,
+            label
+        )
+    }
+
+    override fun onBindViewHolder(
+        holder: AppViewHolder,
+        position: Int
+    ) {
+
+        val app = apps[position]
+
+        holder.label.text = app.label
+        holder.icon.setImageDrawable(null)
+
+        holder.container.setOnClickListener {
+            onAppClick(app)
+        }
+
+        val cached = iconCache.get(app.key)
+
+        if (cached != null) {
+            holder.icon.setImageBitmap(cached)
+            return
+        }
+
+        val requestedKey = app.key
+
+        holder.icon.tag = requestedKey
+
+        loader.execute {
+
+            val bitmap = try {
+
+                val size = dp(96)
+
+                val output = Bitmap.createBitmap(
+                    size,
+                    size,
+                    Bitmap.Config.ARGB_8888
+                )
+
+                val canvas = Canvas(output)
+
+                val drawable = app.info.getIcon(0)
+
+                drawable.setBounds(
+                    0,
+                    0,
+                    size,
+                    size
+                )
+
+                drawable.draw(canvas)
+
+                output
+
+            } catch (_: Exception) {
+                null
+            }
+
+            if (bitmap != null) {
+                synchronized(iconCache) {
+                    iconCache.put(requestedKey, bitmap)
+                }
+            }
+
+            mainHandler.post {
+
+                if (holder.icon.tag == requestedKey) {
+                    if (bitmap != null) {
+                        holder.icon.setImageBitmap(bitmap)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun getItemCount(): Int {
+        return apps.size
+    }
+
+    override fun getItemId(position: Int): Long {
+        return apps[position].key.hashCode().toLong()
+    }
+
+    init {
+        setHasStableIds(true)
+    }
+
+    fun submitList(newApps: List<LauncherApp>) {
+        apps.clear()
+        apps.addAll(newApps)
+        notifyDataSetChanged()
     }
 }
