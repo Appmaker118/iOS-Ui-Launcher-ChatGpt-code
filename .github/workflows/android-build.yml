@@ -3,10 +3,6 @@ name: Build Liquid Glass Launcher
 on:
   workflow_dispatch:
 
-  push:
-    branches:
-      - main
-
 permissions:
   contents: read
 
